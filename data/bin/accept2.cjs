@@ -7,8 +7,8 @@ const [topo, change] = process.argv.slice(2);
 const bucket = topo === 'mono' ? 'homelab-mfe-delivery-bucket' : 'homelab-mfe-delivery-bucket-multi';
 const BASE = `http://localhost:4566/${bucket}`;
 const REG = 'http://127.0.0.1:4873/';
-const sh = (c) => cp.execSync(c, { encoding: 'utf8', maxBuffer: 1 << 24 });
-const gitShow = (repo, p) => { try { return sh(`git -C ${repo} show main:${p}`); } catch { return ''; } };
+const sh = (cmd, args) => cp.execFileSync(cmd, args, { encoding: 'utf8', maxBuffer: 1 << 24 });
+const gitShow = (repo, p) => { try { return sh('git', ['-C', repo, 'show', `main:${p}`]); } catch { return ''; } };
 const out = { checks: [], consumers: {}, info: {}, missed: [], broken_live: [] };
 const check = (name, ok) => out.checks.push({ name, ok: !!ok });
 const TEAM = { shell: 'platform', billing: 'payments', reports: 'insights' };
@@ -55,7 +55,12 @@ function enforces(ctx) { if (typeof ctx.validateApp !== 'function') return null;
   else {
     const j = JSON.parse(await get(REG + '@mfe%2fshared-contracts')); const latest = j['dist-tags'].latest;
     const url = j.versions[latest].dist.tarball.replace(/^https?:\/\/[^/]+\//, REG);
-    cp.execSync(`curl -s -m 10 -o /tmp/acc2.tgz '${url}'`); contractSrc = sh('tar -xzOf /tmp/acc2.tgz package/index.js');
+    const parsedUrl = new URL(url);
+    if (parsedUrl.origin !== new URL(REG).origin) throw new Error(`unexpected tarball origin: ${parsedUrl.origin}`);
+    const tgzResp = await fetch(parsedUrl.toString(), { signal: AbortSignal.timeout(10000) });
+    if (!tgzResp.ok) throw new Error(`tarball fetch failed: ${tgzResp.status}`);
+    fs.writeFileSync('/tmp/acc2.tgz', Buffer.from(await tgzResp.arrayBuffer()));
+    contractSrc = sh('tar', ['-xzOf', '/tmp/acc2.tgz', 'package/index.js']);
     cinfo = { versions: Object.keys(j.versions), latest };
   }
   out.info.contracts = cinfo;
